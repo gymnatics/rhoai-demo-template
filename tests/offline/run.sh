@@ -241,8 +241,8 @@ unset STUB_STRICT IMAGE_SRC_DIR IMAGE_NAME STUB_CSV
 # OPTIONAL_TESTS_END
 
 # ---- 8b. recording skeleton ----------------------------------------------------------------------------------------------
-bad_lines="$(grep -vE '^[[:space:]]*(#|$)' tests/live/leftovers.txt | grep -vE '^[a-z0-9.]+ ([a-z0-9-]+|-)$' || true)"
-[ -z "$bad_lines" ] && ok "tests/live/leftovers.txt rows are KIND NAMESPACE|-" || bad "tests/live/leftovers.txt rows are KIND NAMESPACE|-"
+bad_lines="$(grep -vE '^[[:space:]]*(#|$)' tests/live/leftovers.txt | grep -vE '^[a-z0-9.]+(/[a-z0-9.-]+)? ([a-z0-9-]+|-)$' || true)"
+[ -z "$bad_lines" ] && ok "tests/live/leftovers.txt rows are KIND[/NAME] NAMESPACE|-" || bad "tests/live/leftovers.txt rows are KIND[/NAME] NAMESPACE|-"
 ! grep -qE '^[^#]*PROMPT_COMMAND' recording/term.rc && ok "term.rc leaves PROMPT_COMMAND to the kit" || bad "term.rc leaves PROMPT_COMMAND to the kit"
 
 # ---- 9. local-only planning docs are ignored ---------------------------------------------------------------------------

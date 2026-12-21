@@ -39,7 +39,7 @@ npm install            # only needed for rdk, tsc and Playwright, never for depl
 - Everything the demo creates carries `app.kubernetes.io/part-of: <demo name>`: the overlay labels the
   manifests and `secret_apply` labels Secrets.
 - `tests/live/leftovers.txt` lists what cleanup must remove but the label cannot find (cluster-scoped or
-  cross-namespace objects), as `KIND NAMESPACE|-` rows.
+  cross-namespace objects), as `KIND[/NAME] NAMESPACE|-` rows.
 - No state in the checkout: local state goes under `~/.local/state/<demo name>/` (`DEMO_STATE`), and it
   never holds secrets. Secrets travel through env and stdin only, never argv.
 
