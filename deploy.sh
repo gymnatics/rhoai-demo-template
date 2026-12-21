@@ -2,24 +2,47 @@
 # deploy.sh - standalone entrypoint for this demo.
 #
 #   deploy.sh deploy|verify|cleanup|status|render [-n NS] [--dry-run] [--only STEP]
+#   deploy.sh --list-steps          # one deploy step per line, no cluster access
 #
-# Env: DEMO_NAMESPACE, DEMO_DRY_RUN, DEMO_OFFLINE, DEMO_APPS_DOMAIN, DEMO_OVERLAY,
+# Env: DEMO_NAMESPACE, DEMO_DRY_RUN, DEMO_OFFLINE, DEMO_APPS_DOMAIN, DEMO_OVERLAY, DEMO_STATE,
 #      TOOLKIT_OPS_RESULTS (verify writes TSV rows there, else stdout).
-# Needs only bash 3.2+, oc and kustomize. No npm install, no toolkit libraries.
+# Needs only bash 3.2+, oc and kustomize (jq and yq for the optional modules). No npm install,
+# no toolkit libraries.
+#
+# Idempotency contract (every command is safe to run again, and on a half-deployed cluster):
+#   preflight  read-only. Checks the login (and prerequisites you add); changes nothing.
+#   manifests  oc apply -k of the overlay: converges to the manifests, never duplicates.
+#   wait       read-only. Polls readiness; changes nothing.
+#   cleanup    oc delete -k --ignore-not-found, then each imperative undo; each is safe to repeat.
+#   Add a step: append its name to STEPS, write step_<name>, and keep it idempotent
+#   (get-or-create, apply, or "skip when the desired state already holds").
+# Everything the demo creates carries app.kubernetes.io/part-of=<demo name> (the overlay labels
+# manifests; secret_apply labels Secrets). Cluster-scoped or cross-namespace objects that carry
+# no label go in tests/live/leftovers.txt so the reliability check can prove cleanup removed them.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEMO_NAME="example-demo"
 DEFAULT_NS="example-demo"
 DEMO_OVERLAY="${DEMO_OVERLAY:-default}"
+STEPS="preflight manifests wait"
 
 # shellcheck source=lib/common.sh
 . "$SCRIPT_DIR/lib/common.sh"
+# shellcheck source=lib/secrets.sh
+. "$SCRIPT_DIR/lib/secrets.sh"
+# Optional modules (images, maas, relogin, image-build) exist only when the demo kept them.
+for _opt in "$SCRIPT_DIR"/lib/optional/*.sh; do
+  # shellcheck source=/dev/null
+  [ -f "$_opt" ] && . "$_opt"
+done
+unset _opt
 
 usage() {
   cat >&2 <<USAGE
 Usage: deploy.sh <deploy|verify|cleanup|status|render> [-n NS] [--dry-run] [--only STEP]
-Steps for deploy: preflight, manifests, wait   (--only runs just that step)
+       deploy.sh --list-steps
+Steps for deploy (in order): $STEPS   (--only runs just that step)
 USAGE
   exit 2
 }
@@ -28,6 +51,7 @@ CMD=""
 NS="${DEMO_NAMESPACE:-$DEFAULT_NS}"
 DRY="${DEMO_DRY_RUN:-false}"
 ONLY=""
+LIST=false
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -35,12 +59,21 @@ while [ $# -gt 0 ]; do
     -n) [ $# -ge 2 ] || usage; NS="$2"; shift ;;
     --dry-run) DRY=true ;;
     --only) [ $# -ge 2 ] || usage; ONLY="$2"; shift ;;
+    --list-steps) LIST=true ;;
     -h|--help) usage ;;
     *) warn "unknown argument: $1"; usage ;;
   esac
   shift
 done
+
+if [ "$LIST" = "true" ]; then
+  for s in $STEPS; do printf '%s\n' "$s"; done
+  exit 0
+fi
 [ -n "$CMD" ] || usage
+if [ -n "$ONLY" ]; then
+  case " $STEPS " in *" $ONLY "*) ;; *) die "unknown step '$ONLY' (steps: $STEPS)" ;; esac
+fi
 
 STAGE=""
 cleanup_stage() { [ -z "$STAGE" ] || rm -rf "$STAGE"; }
@@ -55,13 +88,10 @@ stage_manifests() {
   OVERLAY_DIR="$STAGE/manifests/overlays/$DEMO_OVERLAY"
 }
 
-is_dry() { [ "$DRY" = "true" ]; }
-want_step() { [ -z "$ONLY" ] || [ "$ONLY" = "$1" ]; }
-
 step_preflight() {
   log "preflight: namespace=$NS"
   if is_dry; then
-    oc get namespace "$NS" >/dev/null 2>&1 || log "[dry-run] namespace $NS not found yet"
+    oc get namespace "$NS" >/dev/null 2>&1 || dry "namespace $NS not found yet"
     return 0
   fi
   require_cmd oc
@@ -71,7 +101,7 @@ step_preflight() {
 step_manifests() {
   stage_manifests
   if is_dry; then
-    log "[dry-run] would run: oc apply -k <staged overlay $DEMO_OVERLAY> (namespace $NS)"
+    dry "would run: oc apply -k <staged overlay $DEMO_OVERLAY> (namespace $NS)"
     kustomize build "$OVERLAY_DIR" >/dev/null
     return 0
   fi
@@ -80,7 +110,7 @@ step_manifests() {
 
 step_wait() {
   if is_dry; then
-    log "[dry-run] would wait for demo resources in $NS"
+    dry "would wait for demo resources in $NS"
     return 0
   fi
   # Replace with `oc rollout status` / `oc wait --for=condition=Ready ...` for real workloads.
@@ -88,9 +118,12 @@ step_wait() {
 }
 
 cmd_deploy() {
-  want_step preflight && step_preflight
-  want_step manifests && step_manifests
-  want_step wait && step_wait
+  local s
+  for s in $STEPS; do
+    if want_step "$s"; then "step_$s"; fi
+  done
+  # A dry run ends by printing what would be applied.
+  if is_dry; then cmd_render; fi
   log "deploy done"
 }
 
@@ -117,11 +150,15 @@ cmd_status() {
 cmd_cleanup() {
   stage_manifests
   if is_dry; then
-    log "[dry-run] would run: oc delete -k <staged overlay> --ignore-not-found"
+    dry "would run: oc delete -k <staged overlay> --ignore-not-found"
     return 0
   fi
   oc delete -k "$OVERLAY_DIR" --ignore-not-found
-  # Add imperative undo steps here; each must be safe to repeat.
+  # Add imperative undo steps here; each must be safe to repeat. Objects outside $NS (a
+  # cross-namespace MaaSSubscription, a ClusterRole, a Secret in another namespace) are not
+  # removed by the overlay: delete them explicitly, for example
+  #   oc delete maassubscription <name> -n <other-namespace> --ignore-not-found
+  # and list their kinds in tests/live/leftovers.txt.
 }
 
 case "$CMD" in

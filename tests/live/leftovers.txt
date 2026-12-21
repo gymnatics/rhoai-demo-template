@@ -1,0 +1,9 @@
+# Objects that cleanup must remove but that carry no app.kubernetes.io/part-of label, or live
+# outside the demo namespace. The reliability check lists them after `deploy.sh cleanup` and fails
+# if any remain. Labelled objects are found by the label and need no row here.
+# Format, one per line:   KIND NAMESPACE|-
+#   KIND       an `oc get` resource name (lowercase kind, add .group if ambiguous)
+#   NAMESPACE  the namespace to look in, or - for a cluster-scoped kind
+# Blank lines and lines starting with # are ignored. Examples (uncomment and adapt):
+# maassubscription models-as-a-service
+# clusterrolebinding -

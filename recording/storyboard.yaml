@@ -10,5 +10,29 @@ acts:
     source: browser
     spec: recording/acts/act-01.spec.ts
     steps:
-      - {id: open-dashboard, caption: "Open the OpenShift AI dashboard", min_hold: 3.0}
-      - {id: show-result, caption: "The demo resources are ready", min_hold: 3.0}
+      - id: open-dashboard
+        caption: "Open the OpenShift AI dashboard"
+        min_hold: 3.0
+      - id: show-result
+        caption: "The demo resources are ready"
+        proof_point: P1                     # which PRD proof point this step shows
+        expect: "the example heading is visible"     # what a good take looks like
+        fallback: "run deploy.sh verify; re-run deploy.sh deploy if it fails"
+        min_hold: 3.0
+  - id: act-02
+    source: terminal
+    spec: recording/acts/act-02.spec.ts
+    steps:
+      - id: p1-status
+        caption: "deploy.sh status lists what the demo created"
+        proof_point: P1
+        expect: "the example-demo configmap appears in the list"
+        fallback: "oc login again, then deploy.sh deploy"
+        min_hold: 3.0
+      - id: long-wait
+        kind: explain      # context for the viewer, drawn as an info caption. For a sped-up wait: term.fastForward(8) in the spec, or fast_forward: 8 here
+        caption: "A long wait is sped up 8x so the video stays short"
+        min_hold: 2.0
+      - id: back-to-normal
+        caption: "Back at normal speed; the demo is still running"
+        min_hold: 3.0

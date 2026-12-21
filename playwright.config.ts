@@ -1,9 +1,12 @@
 import { defineConfig } from '@playwright/test';
 
-// Video is off by default. The recorder arrives with rhoai-demo-kit v0.2.0.
+// Video comes from the rhoai-demo-kit recorder fixture (recordVideo into recording/out/raw).
+// outputDir must NOT be recording/out/raw: Playwright wipes its outputDir at the start of
+// every run, which would delete the raw act videos. The kit fixture throws on that overlap.
 export default defineConfig({
   testDir: './recording/acts',
-  outputDir: './recording/out/raw',
+  outputDir: './recording/out/pw-results',
+  timeout: 15 * 60 * 1000,
   workers: 1,
   reporter: 'list',
   use: {

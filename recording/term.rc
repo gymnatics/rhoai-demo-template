@@ -1,0 +1,10 @@
+# Presenter terminal for the recording (bash --rcfile, session only; nothing touches your profile).
+# Run from the repo root. The kit (openTerminal) adds its own prompt stamp: do not set
+# PROMPT_COMMAND here.
+export DEMO_PERSONA="${DEMO_PERSONA:-presenter}"
+PATH="$PWD/scripts:$PATH"
+HISTFILE=/dev/null
+export PS1='\[\e[1;32m\]'"$DEMO_PERSONA"'\[\e[0m\]:\[\e[1;34m\]~\[\e[0m\]$ '
+# Optional demo-specific environment (CLI on PATH, login helpers, short aliases).
+if [ -f "$PWD/scripts/presenter-env.sh" ]; then . "$PWD/scripts/presenter-env.sh"; fi
+clear
