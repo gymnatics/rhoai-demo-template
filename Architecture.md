@@ -26,7 +26,8 @@ A small ASCII or Mermaid diagram is enough.
 ## Imperative steps
 
 Everything `deploy.sh` does that is not `oc apply -k manifests/overlays/default`.
-Each row is a future Argo CD hook or Job.
+Each row is a future Argo CD hook or Job. Each is a named step in `deploy.sh` (`deploy.sh --list-steps`)
+and idempotent. Objects the label `app.kubernetes.io/part-of` cannot find go in `tests/live/leftovers.txt`.
 
 | Step | Why imperative | Future Argo equivalent |
 |---|---|---|
