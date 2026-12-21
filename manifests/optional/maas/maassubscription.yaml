@@ -1,0 +1,21 @@
+# Demo-owned MaaS subscription. A coding agent or a busy demo can exceed the shared tier limits, so
+# the demo owns one. lib/optional/maas.sh sets name, namespace, model reference, limit and the
+# part-of label in a staged copy (with yq); cleanup deletes it. The values below are placeholders.
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSSubscription
+metadata:
+  name: example-demo
+  namespace: models-as-a-service
+  labels:
+    app.kubernetes.io/part-of: example-demo
+spec:
+  modelRefs:
+    - name: example-model
+      namespace: example-models
+      tokenRateLimits:
+        - limit: 1000000
+          window: 1m
+  owner:
+    groups:
+      - name: system:authenticated
+  priority: 25

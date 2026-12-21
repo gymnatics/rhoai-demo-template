@@ -150,8 +150,94 @@ helpers="$(bash -c '
 [ "$helpers" = "ge1 lt2 'a b'\\''c' https://x.<apps-domain>/y rand20 poll-ok poll-timeout " ] \
   && ok "common.sh helpers (ver_ge, sq, mask_domain, rand_alnum, poll)" || bad "common.sh helpers (got: $helpers)"
 
-# ---- 8. optional modules (added below by lib/optional/*.sh tests) --------------------------------------------------------
+# ---- 8. optional modules (lib/optional/*.sh); delete a module together with its tests --------------------------------------------------------
 # OPTIONAL_TESTS_BEGIN
+# modrun MODULE 'CODE' -> source common + secrets + MODULE in a fresh bash with the stub oc on PATH
+modrun() {
+  local mod="$1" code="$2"
+  PATH="$STUBS:$PATH" SCRIPT_DIR="$ROOT" DEMO_NAME=example-demo NS=example-demo bash -c \
+    ". \"$ROOT/lib/common.sh\"; . \"$ROOT/lib/secrets.sh\"; . \"$ROOT/lib/optional/$mod.sh\"; $code"
+}
+
+# images.sh: CSV relatedImages resolver
+new_state
+cat > "$TMP/csv.json" <<'JSON'
+{"items":[{"metadata":{"name":"other-operator.v1"},"spec":{"relatedImages":[{"name":"odh_foo_image","image":"quay.io/x/wrong@sha256:0000"}]}},
+ {"metadata":{"name":"rhods-operator.v3.6.0"},"spec":{"relatedImages":[{"name":"odh_foo_image","image":"quay.io/x/foo@sha256:abc123"},{"name":"odh_bar_image","image":"quay.io/x/bar@sha256:def456"}]}}]}
+JSON
+export STUB_CSV="$TMP/csv.json"
+[ "$(modrun images 'rhoai_related_image "^odh_foo_image$"' 2>/dev/null)" = "quay.io/x/foo@sha256:abc123" ] \
+  && ok "images: rhoai_related_image resolves from the RHOAI operator CSV only" || bad "images: rhoai_related_image resolves from the RHOAI operator CSV only"
+[ "$(modrun images 'rhoai_related_digest "^odh_bar_"' 2>/dev/null)" = "sha256:def456" ] \
+  && ok "images: rhoai_related_digest returns the digest" || bad "images: rhoai_related_digest returns the digest"
+[ -z "$(modrun images 'rhoai_related_image "^nomatch$"' 2>/dev/null)" ] \
+  && ok "images: no match prints nothing" || bad "images: no match prints nothing"
+: > "$STUB_LOG"
+[ -z "$(DEMO_OFFLINE=true modrun images 'rhoai_related_image "^odh_foo_image$"' 2>/dev/null)" ] && [ ! -s "$STUB_LOG" ] \
+  && ok "images: offline prints nothing and makes no oc call" || bad "images: offline prints nothing and makes no oc call"
+
+# maas.sh: subscription apply (staged, values set with yq) and delete
+new_state
+MODEL_NAME=m1 MODEL_NAMESPACE=llm MAAS_TOKENS_PER_MINUTE=12345 modrun maas 'maas_ensure_subscription' >"$TMP/maas.out" 2>&1; rc=$?
+f="$STUB_STATE/applied-k/maassubscription.yaml"
+if [ "$rc" -eq 0 ] && [ "$(yq '.metadata.name' "$f")" = "example-demo" ] \
+   && [ "$(yq '.spec.modelRefs[0].name + "/" + .spec.modelRefs[0].namespace' "$f")" = "m1/llm" ] \
+   && [ "$(yq '.spec.modelRefs[0].tokenRateLimits[0].limit' "$f")" = "12345" ] \
+   && [ "$(yq '.metadata.labels["app.kubernetes.io/part-of"]' "$f")" = "example-demo" ]; then
+  ok "maas: subscription applied with name, model, limit and part-of set"
+else
+  bad "maas: subscription applied with name, model, limit and part-of set (rc=$rc)"
+fi
+[ "$(yq '.metadata.name' manifests/optional/maas/maassubscription.yaml)" = "example-demo" ] \
+  && ok "maas: the template manifest is left untouched" || bad "maas: the template manifest is left untouched"
+modrun maas 'maas_delete_subscription' >/dev/null 2>&1
+grep -q 'delete maassubscription example-demo -n models-as-a-service --ignore-not-found' "$STUB_LOG" \
+  && ok "maas: delete uses --ignore-not-found" || bad "maas: delete uses --ignore-not-found"
+new_state; export STUB_STRICT=1
+MODEL_NAME=m1 MODEL_NAMESPACE=llm DRY=true modrun maas 'maas_ensure_subscription; maas_delete_subscription' >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 0 ] && [ ! -s "$STUB_LOG" ] && ok "maas: dry-run makes no oc call" || bad "maas: dry-run makes no oc call (rc=$rc)"
+unset STUB_STRICT
+
+# relogin.sh: only re-runs a stale login, never puts the secret in argv
+new_state
+export RELOGIN_SECRET_VAR="$FAKE_KEY"
+cat > "$TMP/fakecli" <<'CLI'
+#!/usr/bin/env bash
+echo "login" >> "$LOGIN_LOG"
+[ -n "${RELOGIN_SECRET_VAR:-}" ]
+CLI
+chmod +x "$TMP/fakecli"
+export LOGIN_LOG="$TMP/login.log"; : > "$LOGIN_LOG"
+modrun relogin 'relogin_run t '"$TMP"'/fakecli login; relogin_run t '"$TMP"'/fakecli login' >"$TMP/rl.out" 2>&1
+[ "$(wc -l < "$LOGIN_LOG" | tr -d ' ')" = "1" ] && ok "relogin: a fresh login is not repeated" || bad "relogin: a fresh login is not repeated"
+RELOGIN_MAX_AGE=0 modrun relogin 'relogin_run t '"$TMP"'/fakecli login' >/dev/null 2>&1
+[ "$(wc -l < "$LOGIN_LOG" | tr -d ' ')" = "2" ] && ok "relogin: a stale login runs again" || bad "relogin: a stale login runs again"
+no_secret_in "$TMP/rl.out" && ok "relogin: the secret is not in the output" || bad "relogin: the secret is not in the output"
+[ -z "$(find "$ROOT" -name '.last-login*' -not -path "$ROOT/node_modules/*" 2>/dev/null)" ] \
+  && ok "relogin: state is kept outside the checkout" || bad "relogin: state is kept outside the checkout"
+unset RELOGIN_SECRET_VAR
+
+# image-build.sh: skip on matching hash, rebuild on change, no --build-arg
+new_state
+mkdir -p "$TMP/imgsrc"; printf 'FROM scratch\n' > "$TMP/imgsrc/Containerfile"
+export IMAGE_SRC_DIR="$TMP/imgsrc" IMAGE_NAME=demo-img
+modrun image-build 'image_build' >"$TMP/ib1.out" 2>&1; rc=$?
+[ "$rc" -eq 0 ] && [ -f "$STUB_STATE/build-started" ] && [ -s "$STUB_STATE/image-hash" ] \
+  && ok "image-build: first run builds and records the source hash" || bad "image-build: first run builds and records the source hash (rc=$rc)"
+rm -f "$STUB_STATE/build-started"
+modrun image-build 'image_build' >"$TMP/ib2.out" 2>&1
+[ ! -f "$STUB_STATE/build-started" ] && grep -q 'skipping the build' "$TMP/ib2.out" \
+  && ok "image-build: unchanged source skips the build" || bad "image-build: unchanged source skips the build"
+printf 'RUN true\n' >> "$TMP/imgsrc/Containerfile"
+modrun image-build 'image_build' >/dev/null 2>&1
+[ -f "$STUB_STATE/build-started" ] && ok "image-build: changed source rebuilds" || bad "image-build: changed source rebuilds"
+grep -q -- '--build-arg' "$STUB_LOG" && bad "image-build: no --build-arg (binary builds ignore it)" || ok "image-build: no --build-arg (binary builds ignore it)"
+[ "$(modrun image-build 'image_ref')" = "image-registry.openshift-image-registry.svc:5000/example-demo/demo-img@sha256:$(printf 'a%.0s' $(seq 1 64))" ] \
+  && ok "image-build: image_ref is pinned by digest" || bad "image-build: image_ref is pinned by digest"
+new_state; export STUB_STRICT=1
+DRY=true modrun image-build 'image_build' >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 0 ] && [ ! -s "$STUB_LOG" ] && ok "image-build: dry-run makes no oc call" || bad "image-build: dry-run makes no oc call (rc=$rc)"
+unset STUB_STRICT IMAGE_SRC_DIR IMAGE_NAME STUB_CSV
 # OPTIONAL_TESTS_END
 
 # ---- 9. local-only planning docs are ignored ---------------------------------------------------------------------------
