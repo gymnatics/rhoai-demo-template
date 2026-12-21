@@ -15,9 +15,11 @@ trap 'rm -rf "$TMP"' EXIT
 
 # 1. bash -n on every shell script
 syntax_bad=0
-for f in $(find . -name '*.sh' -not -path './node_modules/*' -not -path './.git/*'); do
+while IFS= read -r f; do
   bash -n "$f" || { syntax_bad=1; echo "  syntax error: $f"; }
-done
+done <<EOF_FILES
+$(find . -name '*.sh' -not -path './node_modules/*' -not -path './.git/*')
+EOF_FILES
 [ "$syntax_bad" -eq 0 ] && ok "bash -n on all .sh files" || bad "bash -n on all .sh files"
 
 # 2. render works offline
@@ -29,7 +31,7 @@ else
 fi
 
 # 3. -n overrides the namespace without sed
-if bash deploy.sh render -n other-ns 2>/dev/null | grep -q 'namespace: other-ns'; then
+if grep -q 'namespace: other-ns' <<<"$(bash deploy.sh render -n other-ns 2>/dev/null)"; then
   ok "render -n NS sets the namespace"
 else
   bad "render -n NS sets the namespace"
