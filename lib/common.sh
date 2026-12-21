@@ -26,6 +26,7 @@ tsv_row() {
   fi
 }
 
+# shellcheck disable=SC2120  # callers pass a file or pipe stdin
 # sha256 [FILE]  -> hex digest of FILE or stdin (macOS shasum, Linux sha256sum)
 sha256() {
   if command -v sha256sum >/dev/null 2>&1; then
@@ -61,4 +62,69 @@ apps_domain() {
   d="$(oc get ingresses.config.openshift.io cluster -o jsonpath='{.spec.domain}' 2>/dev/null || true)"
   [ -n "$d" ] || die "cannot determine the apps domain (set DEMO_APPS_DOMAIN)"
   printf '%s\n' "$d"
+}
+
+# ---------------------------------------------------------------------------------------------
+# Generic helpers shared by deploy.sh steps and the optional modules (lib/optional/*.sh)
+# ---------------------------------------------------------------------------------------------
+
+# deploy.sh sets DRY (true|false) and ONLY (a step name or empty).
+is_dry()    { [ "${DRY:-false}" = "true" ]; }
+want_step() { [ -z "${ONLY:-}" ] || [ "$ONLY" = "$1" ]; }
+
+# dry NOTE...  -> print what a step would do (dry-run only)
+dry() { printf '[%s] [dry-run] %s\n' "${DEMO_NAME:-demo}" "$*" >&2; }
+
+# sq STRING  -> STRING single-quoted for a POSIX shell
+sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+
+# ver_ge A B  -> rc 0 when dotted version A >= B (numeric, any depth; suffix after - or + ignored)
+ver_ge() {
+  awk -v a="${1%%[-+]*}" -v b="${2%%[-+]*}" 'BEGIN {
+    na = split(a, x, "."); nb = split(b, y, ".");
+    n = (na > nb) ? na : nb;
+    for (i = 1; i <= n; i++) {
+      xi = x[i] + 0; yi = y[i] + 0;
+      if (xi > yi) exit 0;
+      if (xi < yi) exit 1;
+    }
+    exit 0
+  }'
+}
+
+# poll TIMEOUT_SECONDS INTERVAL CMD [ARGS...]  -> rc 0 once CMD succeeds, 1 on timeout
+poll() {
+  local timeout="$1" interval="$2" waited=0
+  shift 2
+  while :; do
+    if "$@" >/dev/null 2>&1; then return 0; fi
+    [ "$waited" -lt "$timeout" ] || return 1
+    sleep "$interval"
+    waited=$((waited + interval))
+  done
+}
+
+# Local state lives outside the checkout (never in the repo). It never holds secrets.
+# Override with DEMO_STATE.
+state_root() { printf '%s\n' "${DEMO_STATE:-$HOME/.local/state/${DEMO_NAME:-demo}}"; }
+
+# cluster_id -> 12 hex chars derived from the apps domain (no hostname is stored on disk)
+cluster_id() { printf '%s' "$(apps_domain)" | sha256 | cut -c1-12; }
+
+state_dir() { printf '%s/%s\n' "$(state_root)" "$(cluster_id)"; }
+
+# rand_hex BYTES / rand_b64url BYTES / rand_alnum LEN -> random secret material (callers never print it)
+rand_hex()     { openssl rand -hex "$1" | tr -d '\n'; }
+rand_b64url()  { openssl rand -base64 "$1" | tr '+/' '-_' | tr -d '=\n'; }
+rand_alnum()   { openssl rand -base64 "$(( $1 * 2 ))" | tr -d '/+=\n' | cut -c1-"$1"; }
+
+# mask_domain  -> stdin to stdout with the apps domain replaced by <apps-domain>
+mask_domain() {
+  local d
+  d="$(apps_domain 2>/dev/null || true)"
+  if [ -n "$d" ]; then
+    sed "s|$(printf '%s' "$d" | sed 's/[.[\*^$|]/\\&/g')|<apps-domain>|g"
+  else
+    cat
+  fi
 }
