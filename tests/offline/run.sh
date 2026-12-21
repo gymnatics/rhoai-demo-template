@@ -240,6 +240,11 @@ DRY=true modrun image-build 'image_build' >/dev/null 2>&1; rc=$?
 unset STUB_STRICT IMAGE_SRC_DIR IMAGE_NAME STUB_CSV
 # OPTIONAL_TESTS_END
 
+# ---- 8b. recording skeleton ----------------------------------------------------------------------------------------------
+bad_lines="$(grep -vE '^[[:space:]]*(#|$)' tests/live/leftovers.txt | grep -vE '^[a-z0-9.]+ ([a-z0-9-]+|-)$' || true)"
+[ -z "$bad_lines" ] && ok "tests/live/leftovers.txt rows are KIND NAMESPACE|-" || bad "tests/live/leftovers.txt rows are KIND NAMESPACE|-"
+! grep -q 'PROMPT_COMMAND' recording/term.rc && ok "term.rc leaves PROMPT_COMMAND to the kit" || bad "term.rc leaves PROMPT_COMMAND to the kit"
+
 # ---- 9. local-only planning docs are ignored ---------------------------------------------------------------------------
 ignored="$(git check-ignore PRD.md Decisions.md prd.md decisions.md 2>/dev/null | wc -l | tr -d ' ')"
 [ "$ignored" = "4" ] && ok "PRD.md/Decisions.md (any case) ignored" || bad "PRD.md/Decisions.md (any case) ignored"
