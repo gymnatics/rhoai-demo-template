@@ -9,7 +9,7 @@
     "test:offline": "bash tests/offline/run.sh"
   },
   "devDependencies": {
-    "@gymnatics/rhoai-demo-kit": "github:gymnatics/rhoai-demo-kit#v0.1.0",
+    "@gymnatics/rhoai-demo-kit": "github:gymnatics/rhoai-demo-kit#v0.2.0",
     "@playwright/test": "~1.66.0",
     "typescript": "^5.9.0"
   }

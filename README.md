@@ -2,7 +2,7 @@
 
 Template for a self-contained Red Hat OpenShift AI demo repository. It follows the demo repo
 contract used by the RHOAI toolkit and is checked in CI by
-[rhoai-demo-kit](https://github.com/gymnatics/rhoai-demo-kit) (pinned to v0.1.0).
+[rhoai-demo-kit](https://github.com/gymnatics/rhoai-demo-kit) (pinned to v0.2.0).
 
 ## Use the template
 
