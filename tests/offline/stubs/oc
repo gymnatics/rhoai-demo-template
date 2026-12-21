@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Stub oc for the offline tests. Logs argv, keeps tiny state under $STUB_STATE, never talks to a
+# cluster. STUB_STRICT=1 makes any mutating verb exit 99 (dry-run must not reach one).
+#   STUB_FAIL_GET=1   every "get" fails (verify FAIL path)
+#   STUB_CSV=FILE     JSON returned by "get csv" (relatedImages fixture)
+#   STUB_OC_TOKEN     printed by "whoami -t"
+st="${STUB_STATE:-/tmp}"
+echo "oc $*" >> "${STUB_LOG:-/dev/null}"
+args=" $* "
+if [ "${STUB_STRICT:-0}" = "1" ]; then
+  for a in "$@"; do
+    case "$a" in
+      apply|create|delete|patch|replace|label|annotate|scale|rollout|start-build|exec)
+        echo "stub oc: mutating verb: $a" >&2; exit 99 ;;
+    esac
+  done
+fi
+case "$args" in
+  *" apply -f - "*)
+    n="$(ls "$st"/applied-* 2>/dev/null | wc -l | tr -d ' ')"
+    cat > "$st/applied-$n.json"
+    if [ "$(jq -r '.kind' "$st/applied-$n.json")" = "Secret" ]; then
+      cp "$st/applied-$n.json" "$st/secret-$(jq -r '.metadata.namespace + "_" + .metadata.name' "$st/applied-$n.json").json"
+    fi
+    exit 0 ;;
+  *" apply -k "*)
+    last=""; for a in "$@"; do last="$a"; done
+    rm -rf "$st/applied-k"; mkdir -p "$st/applied-k"; cp "$last"/*.yaml "$st/applied-k/" 2>/dev/null
+    exit 0 ;;
+  *" whoami -t"*) echo "${STUB_OC_TOKEN:-stub-oc-token}"; exit 0 ;;
+  *" whoami"*) exit 0 ;;
+  *" get ingresses.config"*) printf 'apps.example.com'; exit 0 ;;
+  *" get csv "*)
+    if [ -n "${STUB_CSV:-}" ] && [ -f "$STUB_CSV" ]; then cat "$STUB_CSV"; fi
+    exit 0 ;;
+  *" get is "*)
+    [ -f "$st/image-hash" ] && cat "$st/image-hash"
+    exit 0 ;;
+  *" get istag "*)
+    [ -f "$st/image-hash" ] || exit 1
+    case "$args" in *jsonpath*) printf 'sha256:%s' "$(printf 'a%.0s' $(seq 1 64))" ;; esac
+    exit 0 ;;
+  *" annotate "*)
+    for a in "$@"; do case "$a" in io.rhoai-demo/source-hash=*) printf '%s' "${a#*=}" > "$st/image-hash" ;; esac; done
+    exit 0 ;;
+  *" start-build "*) touch "$st/build-started"; exit 0 ;;
+  *" get secret "*)
+    name=""; ns=""; prev=""
+    for a in "$@"; do
+      [ "$prev" = "secret" ] && name="$a"
+      [ "$prev" = "-n" ] && ns="$a"
+      prev="$a"
+    done
+    f="$st/secret-${ns}_${name}.json"
+    if [ -f "$f" ]; then cat "$f"; exit 0; fi
+    echo "Error from server (NotFound): secrets \"$name\" not found" >&2
+    exit 1 ;;
+  *" get "*) [ "${STUB_FAIL_GET:-0}" = "1" ] && exit 1; exit 0 ;;
+esac
+exit 0
